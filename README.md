@@ -8,6 +8,14 @@ The Remote Datasource allows you to consume XML, JSON, CSV and TXT sources in Sy
 
 2. Create a new Remote Datasource via the Datasource Editor, choosing Remote Datasource from the Source dropdown (it's under __From extensions)
 
+## Caching and performance
+
+Please note that each remote datasource is cached independently.
+
+If multiple caches expire at the same time, only one remote datasource will be refreshed per request. This means that several page requests (reloads) may be necessary until all remote sources have been updated.
+
+This behavior is normal and results from the fact that each HTTP request has limited time to fetch fresh data from external sources.
+
 ## API
 
 If you need to add custom php code in your Data Source, there is two methods that you can override in your DataSource sub-class:

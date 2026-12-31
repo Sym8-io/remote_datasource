@@ -6,9 +6,15 @@ require_once FACE . '/interface.datasource.php';
 class RemoteDatasource extends DataSource implements iDatasource
 {
 
-    private static $transformer = array();
+    private static $transformer = null;
     private static $url_result = null;
     private static $cacheable = null;
+    public $dsParamNAMESPACES = null;
+    public $dsParamOUTPUTPARAM = null;
+    public $dsParamXPATH = null;
+    public $dsParamCACHE = null;
+    public $dsParamFORMAT = null;
+    public $dsParamTIMEOUT = null;
 
     public static function getName()
     {
@@ -226,11 +232,11 @@ class RemoteDatasource extends DataSource implements iDatasource
 
         if (is_object($settings)) {
             $cache_id = md5(
-                $settings->dsParamURL .
-                serialize($settings->dsParamNAMESPACES) .
-                serialize($settings->dsParamPARAMOUTPUT) .
-                $settings->dsParamXPATH .
-                $settings->dsParamFORMAT
+                ($settings->dsParamURL ?? '') .
+                serialize($settings->dsParamNAMESPACES ?? []) .
+                serialize($settings->dsParamPARAMOUTPUT ?? []) .
+                ($settings->dsParamXPATH ?? '') .
+                ($settings->dsParamFORMAT ?? '')
             );
         } elseif (is_array($settings)) {
             // Namespaces come through empty, or as an array, so normalise
@@ -282,16 +288,6 @@ class RemoteDatasource extends DataSource implements iDatasource
         }
     }
 
-    /**
-     * Returns an instance of the cache for the Remote Datasource
-     *
-     * @since Remote Datasource 2.4.0
-     * @return Cacheable
-     */
-    public static function getCache() {
-      return Symphony::ExtensionManager()->getCacheProvider('remotedatasource');
-    }
-
 /*-------------------------------------------------------------------------
     Editor
 -------------------------------------------------------------------------*/
@@ -299,13 +295,13 @@ class RemoteDatasource extends DataSource implements iDatasource
     public static function buildEditor(XMLElement $wrapper, array &$errors = array(), array $settings = null, $handle = null)
     {
         if (!is_null($handle) && isset($settings[self::getClass()])) {
-            $cache = self::getCache();
+            $cache = Symphony::ExtensionManager()->getCacheProvider('remotedatasource');
             $cache_id = self::buildCacheID($settings[self::getClass()]);
         }
 
         // If `clear_cache` is set, clear it..
         if (isset($cache_id) && in_array('clear_cache', Administration::instance()->Page->getContext())) {
-            $cache->delete($cache_id, $handle);
+            $cache->delete($cache_id);
             Administration::instance()->Page->pageAlert(
                 __('Data source cache cleared at %s.', array(Widget::Time()->generate()))
                 . '<a href="' . SYMPHONY_URL . '/blueprints/datasources/" accesskey="a">'
@@ -410,20 +406,32 @@ class RemoteDatasource extends DataSource implements iDatasource
         $label = Widget::Label(__('Format'));
         $label->setAttribute('class', 'column');
 
-        $format = isset($settings[self::getClass()]['format'])
-            ? $settings[self::getClass()]['format']
-            : null;
+        #$format = isset($settings[self::getClass()]['format'])
+        #    ? $settings[self::getClass()]['format']
+        #    : null;
+        $format = $settings[self::getClass()]['format'] ?? 'xml';
 
+        #$label->appendChild(
+        #    Widget::Select('fields[' . self::getClass() . '][format]', array(
+        #        array('xml', $settings[self::getClass()]['format'] == 'xml', 'XML'),
+        #        array('json', $settings[self::getClass()]['format'] == 'json', 'JSON'),
+        #        array('csv', $settings[self::getClass()]['format'] == 'csv', 'CSV'),
+        #        array('txt', $settings[self::getClass()]['format'] == 'txt', 'TEXT')
+        #    ), array(
+        #        'class' => 'picker'
+        #    ))
+        #);
         $label->appendChild(
             Widget::Select('fields[' . self::getClass() . '][format]', array(
-                array('xml', $settings[self::getClass()]['format'] == 'xml', 'XML'),
-                array('json', $settings[self::getClass()]['format'] == 'json', 'JSON'),
-                array('csv', $settings[self::getClass()]['format'] == 'csv', 'CSV'),
-                array('txt', $settings[self::getClass()]['format'] == 'txt', 'TEXT')
+                array('xml', $format === 'xml', 'XML'),
+                array('json', $format === 'json', 'JSON'),
+                array('csv', $format === 'csv', 'CSV'),
+                array('txt', $format === 'txt', 'TEXT')
             ), array(
                 'class' => 'picker'
             ))
         );
+
         if (isset($errors[self::getClass()]['format'])) {
             $group->appendChild(Widget::Error($label, $errors[self::getClass()]['format']));
         } else {
@@ -717,6 +725,7 @@ class RemoteDatasource extends DataSource implements iDatasource
         if (!is_null(self::$url_result)) {
             preg_match_all('/xmlns:([a-z][a-z-0-9\-]*)="([^\"]+)"/i', self::$url_result, $matches);
 
+            $settings['namespaces'] = $settings['namespaces'] ?? null;
             if (!is_array($settings['namespaces'])) {
                 $settings['namespaces'] = array();
             }
@@ -758,6 +767,7 @@ class RemoteDatasource extends DataSource implements iDatasource
 
         // Output params
         $outputparams = array();
+        $settings['paramoutput'] = $settings['paramoutput'] ?? null;
         if (is_array($settings['paramoutput'])) {
             foreach ($settings['paramoutput'] as $index => $data) {
                 $outputparams[$data['name']] = $data['xpath'];
@@ -772,9 +782,10 @@ class RemoteDatasource extends DataSource implements iDatasource
                 'namespaces' => $namespaces,
                 'paramoutput' => $outputparams
             ));
-            $data = self::transformResult(self::$url_result, $settings['format']);
+            $cache = Symphony::ExtensionManager()->getCacheProvider('remotedatasource');
             $cache_id = self::buildCacheID($settings);
-            self::getCache()->write($cache_id, $data, $settings['cache'], $params['rootelement']);
+            $data = self::transformResult(self::$url_result, $settings['format']);
+            $cache->write($cache_id, $data, $settings['cache']);
         }
 
         return sprintf(
@@ -847,7 +858,8 @@ class RemoteDatasource extends DataSource implements iDatasource
 
             // Check for an existing Cache for this Datasource
             $cache_id = self::buildCacheID($this);
-            $cachedData = self::getCache()->read($cache_id, $this->dsParamROOTELEMENT);
+            $cache = Symphony::ExtensionManager()->getCacheProvider('remotedatasource');
+            $cachedData = $cache->read($cache_id);
             $writeToCache = null;
             $isCacheValid = true;
             $creation = DateTimeObj::get('c');
@@ -902,7 +914,7 @@ class RemoteDatasource extends DataSource implements iDatasource
                             $error->appendChild(new XMLElement('error', __('Data returned is invalid.')));
 
                             foreach ($ex->getErrors() as $e) {
-                                if (strlen(trim($e['message'])) == 0) {
+                                if (!isset($e['message']) || !is_string($e['message']) || strlen(trim($e['message'])) === 0) {
                                     continue;
                                 }
 
@@ -958,7 +970,7 @@ class RemoteDatasource extends DataSource implements iDatasource
                     $result->appendChild($error);
                     $errors = new XMLElement('errors');
                     foreach ($proc->getError() as $e) {
-                        if (strlen(trim($e['message'])) == 0) {
+                        if (!isset($e['message']) || !is_string($e['message']) || strlen(trim($e['message'])) === 0) {
                             continue;
                         }
 
@@ -972,7 +984,7 @@ class RemoteDatasource extends DataSource implements iDatasource
                     $this->_force_empty_result = true;
                 } else {
                     if ($this->dsParamCACHE > 0 && $writeToCache) {
-                        self::getCache()->write($cache_id, $data, $this->dsParamCACHE, $this->dsParamROOTELEMENT);
+                        $cache->write($cache_id, $data, $this->dsParamCACHE);
                     }
 
                     if (!empty($this->dsParamOUTPUTPARAM)) {
@@ -982,14 +994,9 @@ class RemoteDatasource extends DataSource implements iDatasource
                     $result->setValue(PHP_EOL . str_repeat("\t", 2) . preg_replace('/([\r\n]+)/', "$1\t", $ret));
                     $result->setAttribute('status', ($isCacheValid === true ? 'fresh' : 'stale'));
                     $result->setAttribute('cache-id', $cache_id);
-                    $result->setAttribute('cache-namespace', $this->dsParamROOTELEMENT);
                     $result->setAttribute('creation', $creation);
                 }
             }
-        } catch (FrontendPageNotFoundException $e) {
-            // Work around. This ensures the 404 page is displayed and
-            // is not picked up by the default catch() statement below
-            throw $e;
         } catch (Exception $e) {
             $result->appendChild(new XMLElement('error', $e->getMessage()));
         }
@@ -1102,14 +1109,14 @@ class RemoteDatasource extends DataSource implements iDatasource
     {
         $transformer = EXTENSIONS . '/remote_datasource/lib/class.' . strtolower($format) . '.php';
 
-        if (!isset(self::$transformer[$format])) {
+        if (!isset(self::$transformer)) {
             if (file_exists($transformer)) {
                 $classname = require_once $transformer;
-                self::$transformer[$format] = new $classname;
+                self::$transformer = new $classname;
             }
         }
 
-        return self::$transformer[$format];
+        return self::$transformer;
     }
 }
 
