@@ -45,7 +45,7 @@ class CSVFormatter implements Transformer
         $doc = new DOMDocument('1.0', 'utf-8');
         $doc->formatOutput = true;
 
-        $root = $doc->createElement('data');
+        $root = $doc->createElement('items');
         $doc->appendChild($root);
 
         foreach (str_getcsv($data, PHP_EOL) as $i => $row) {
@@ -79,7 +79,7 @@ class CSVFormatter implements Transformer
     public static function addRow(DOMDocument $doc, DOMElement $root, $row, $headers)
     {
         // Create <entry><header>value</header></entry>
-        $entry = $doc->createElement('entry');
+        $entry = $doc->createElement('item');
 
         foreach ($headers as $i => $header) {
             $col = $doc->createElement($header);
